@@ -48,8 +48,9 @@ if (-not $BridgeSecret) {
 }
 
 # Warn if the hidden watcher already manages the bridge.
+$WatcherPattern = [regex]::Escape((Join-Path $BridgeDir "watcher.ps1"))
 $WatcherActive = Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match '-File\s+"?[^"]*agy-bridge\\watcher\.ps1' }
+    Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match $WatcherPattern }
 if ($WatcherActive) {
     Write-Warning "AgyBridgeWatcher is currently running in the background. Run .\status-bridge.ps1 or .\uninstall-autostart.ps1 before launching manually."
     exit 1

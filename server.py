@@ -1,4 +1,4 @@
-"""Locked-down Streamable HTTP MCP bridge server (v5.5, Sidecar-only, 4 tools)."""
+"""Locked-down Streamable HTTP MCP bridge server (v5.6, Sidecar-only, 4 tools)."""
 
 from __future__ import annotations
 
@@ -48,6 +48,7 @@ from sidecar import (
     JobManager,
 )
 
+VERSION = "5.6"
 BASE_DIR = Path(__file__).resolve().parent
 ENV_PATH = BASE_DIR / ".env"
 LOGS_DIR = BASE_DIR / "logs"
@@ -255,11 +256,7 @@ def create_app(env_values: dict[str, str]) -> ASGIApp:
     mcp = MCPServer(
         name="agy-bridge",
         title="Antigravity Bridge",
-        instructions=(
-            "agy-bridge v5.4. run/check wait 45s. "
-            "running/waiting_for_approval:STOP, do not poll. "
-            "inspect: read-only ws/code/git/chats."
-        ),
+        instructions="run/check wait 45s. STOP if running/waiting_for_approval. inspect=read-only.",
     )
 
     @mcp.tool(
@@ -387,7 +384,7 @@ def create_app(env_values: dict[str, str]) -> ASGIApp:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Antigravity local MCP bridge server v5.5")
+    parser = argparse.ArgumentParser(description=f"Antigravity local MCP bridge server v{VERSION}")
     parser.add_argument("--ensure-env", action="store_true", help="Ensure .env BRIDGE_SECRET and exit.")
     parser.add_argument("--rotate-key", action="store_true", help="Rotate BRIDGE_SECRET in .env and exit.")
     parser.add_argument("--host", default=None, help="Bind host (default: 127.0.0.1)")
@@ -409,7 +406,7 @@ def main() -> int:
         raise RuntimeError(f"Refusing non-loopback bind {host!r}.")
 
     app = create_app(env_values)
-    logger.info("Starting agy-bridge v5.5 on http://%s:%d/mcp", host, port)
+    logger.info("Starting agy-bridge v%s on http://%s:%d/mcp", VERSION, host, port)
     uvicorn.run(app, host=host, port=port, log_level="warning", access_log=False, log_config=None)
     return 0
 

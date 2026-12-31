@@ -169,8 +169,9 @@ function Stop-TunnelProc {
 function Stop-ServerProc {
     param($Proc)
     # Stop server.py (both venv shim and child interpreter) WITHOUT /T so sidecar workers stay untouched.
+    $serverPattern = [regex]::Escape((Join-Path $BridgeDir "server.py"))
     Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue |
-        Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match 'agy-bridge\\server\.py' } |
+        Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match $serverPattern } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     if ($null -ne $Proc -and -not $Proc.HasExited) {
         try { Stop-Process -Id $Proc.Id -Force -ErrorAction SilentlyContinue } catch {}

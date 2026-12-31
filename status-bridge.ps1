@@ -21,8 +21,9 @@ if ($task) {
     Write-Host "  Registered: False"
 }
 
+$watcherPattern = [regex]::Escape((Join-Path $BridgeDir "watcher.ps1"))
 $watcherProcs = Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match '-File\s+"?[^"]*agy-bridge\\watcher\.ps1' }
+    Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match $watcherPattern }
 $appProcs = @(Get-Process -Name "Antigravity" -ErrorAction SilentlyContinue)
 $workerProcs = @(Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue |
     Where-Object { $_.CommandLine -match 'worker\.py' })

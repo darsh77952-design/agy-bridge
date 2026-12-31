@@ -7,7 +7,6 @@ import logging
 import os
 import re
 import sqlite3
-import subprocess
 import threading
 import time
 import uuid
@@ -1150,6 +1149,17 @@ class JobManager:
             ver = _extract_verification_summary(summary)
             if ver:
                 result["verification"] = ver
+                if isinstance(result.get("summary"), str):
+                    stripped_lines = [
+                        ln
+                        for ln in result["summary"].splitlines()
+                        if not ("|" in ln and re.search(r"\b[CVF]\s*:", ln, re.IGNORECASE))
+                    ]
+                    cleaned = "\n".join(stripped_lines).strip()
+                    if cleaned:
+                        result["summary"] = cleaned
+                    else:
+                        result.pop("summary", None)
             if job.get("model"):
                 result["model"] = job["model"]
         if job.get("error_kind"):

@@ -1,4 +1,4 @@
-"""Shared Option C sidecar worker for all workspaces in agy-bridge v5.
+"""Shared Antigravity sidecar worker for all workspaces in agy-bridge v5.
 
 - Uses official `language_server.exe agentapi` CLI (bypasses cmd.exe .bat).
 - Passes `--model=<model_id>` to both `new-conversation` and `send-message --as-user`.
@@ -521,7 +521,7 @@ def run_worker(workspace_alias: str) -> int:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Shared Option C sidecar worker")
+    parser = argparse.ArgumentParser(description="Shared Antigravity sidecar worker")
     parser.add_argument("--workspace", required=True, help="Workspace alias")
     args = parser.parse_args()
     return run_worker(args.workspace)

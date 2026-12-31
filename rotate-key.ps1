@@ -46,11 +46,13 @@ Set-Clipboard -Value $newUrl
 Write-Host "[OK] Rotated BRIDGE_SECRET in .env and copied new connector URL to clipboard (not printed)." -ForegroundColor Green
 
 # Restart server.py cleanly (without /T so sidecar workers stay untouched).
+$watcherPattern = [regex]::Escape((Join-Path $BridgeDir "watcher.ps1"))
+$serverPattern  = [regex]::Escape((Join-Path $BridgeDir "server.py"))
 $watcherRunning = [bool](Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match '-File\s+"?[^"]*agy-bridge\\watcher\.ps1' })
+    Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match $watcherPattern })
 
 $srvProcs = Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match 'agy-bridge\\server\.py' }
+    Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match $serverPattern }
 if ($srvProcs) {
     foreach ($sp in $srvProcs) {
         Stop-Process -Id $sp.ProcessId -Force -ErrorAction SilentlyContinue

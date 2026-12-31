@@ -49,6 +49,7 @@ BRIDGE_SECRET_ASSIGN_RE = re.compile(
 SENSITIVE_DIR_NAMES = frozenset(
     {".git", ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker"}
 )
+SAFE_TEMPLATE_NAMES = frozenset({".env.example", ".env.sample", ".env.template"})
 SENSITIVE_EXACT_NAMES = frozenset(
     {
         ".env",
@@ -308,6 +309,8 @@ def is_sensitive_relative_path(parts: tuple[str, ...]) -> bool:
         if part.lower() in SENSITIVE_DIR_NAMES:
             return True
     name_lower = parts[-1].lower()
+    if name_lower in SAFE_TEMPLATE_NAMES:
+        return False
     if name_lower in SENSITIVE_DIR_NAMES or name_lower in SENSITIVE_EXACT_NAMES:
         return True
     return any(fnmatch.fnmatch(name_lower, pattern) for pattern in SENSITIVE_GLOB_PATTERNS)

@@ -24,7 +24,8 @@ MAX_SNAPSHOT_UNTRACKED = 5_000
 GIT_SUMMARY_MAX_BYTES = 1_800
 DIFF_CACHE_TTL_SECONDS = 60.0
 DIFF_CACHE_MAX_ENTRIES = 16
-GIT_INDEX_LINE_RE = re.compile(r"^index [0-9a-f]+\.\.[0-9a-f]+(?: \d+)?\r?$", re.MULTILINE)
+GIT_INDEX_LINE_RE = re.compile(r"^index [0-9a-f]+\.\.[0-9a-f]+(?: \d+)?\r?\n?", re.MULTILINE)
+GIT_REDUNDANT_HEADER_RE = re.compile(r"^diff --git a/[^\r\n]+ b/[^\r\n]+\r?\n(?=--- a/)", re.MULTILINE)
 
 _diff_cache_lock = threading.Lock()
 _diff_cache: OrderedDict[tuple[str, str, str, int], tuple[float, dict[str, Any]]] = OrderedDict()
@@ -149,6 +150,8 @@ def _strip_diff_noise(diff_text: str) -> str:
     if not diff_text:
         return diff_text
     cleaned = GIT_INDEX_LINE_RE.sub("", diff_text)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    cleaned = GIT_REDUNDANT_HEADER_RE.sub("", cleaned)
     return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
 
 

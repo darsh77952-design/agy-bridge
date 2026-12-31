@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python -m pip install --upgrade pip && pip install -r requirements.txt
+
+      - name: Compile Python modules
+        run: python -m py_compile server.py sidecar.py worker.py security.py inspect_ops.py git_ops.py notify.py tests/test_bridge.py
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Parse PowerShell scripts (AST)
+        shell: powershell
+        run: |
+          $errors = 0
+          Get-ChildItem -Filter "*.ps1" | ForEach-Object {
+            $parseErrors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$parseErrors)
+            if ($parseErrors -and $parseErrors.Count -gt 0) {
+              Write-Error "AST errors in $($_.Name):"
+              $parseErrors | ForEach-Object { Write-Error "  Line $($_.Extent.StartLineNumber): $($_.Message)" }
+              $errors += $parseErrors.Count
+            } else {
+              Write-Host "[OK] $($_.Name)"
+            }
+          }
+          if ($errors -gt 0) { exit 1 }

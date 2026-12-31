@@ -1,97 +1,150 @@
-# agy-bridge v5.5
+# agy-bridge
 
-Locked-down local Streamable HTTP MCP bridge (`127.0.0.1:8787/mcp`) connecting Gemini Web and other Streamable HTTP MCP clients to Antigravity desktop sidecars—with token-optimized tools, model tiering, and game-safe desktop alerts.
+[![CI](https://github.com/darsh77952-design/agy-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/darsh77952-design/agy-bridge/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
+[![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6.svg?logo=windows&logoColor=white)](https://www.microsoft.com/windows)
+[![MCP Streamable HTTP](https://img.shields.io/badge/MCP-Streamable%20HTTP-6E56CF.svg)](https://modelcontextprotocol.io/)
+
+Ultra-compact, locked-down **Streamable HTTP MCP bridge** that connects **Gemini Web** to local **Google Antigravity** workspace sidecars on Windows.
+
+<!-- Demo video coming soon -->
+
+## Why agy-bridge
+
+- **Ultra-low token overhead:** 4 compact tools with stripped JSON schemas, brief status responses, and zero-token local reads keep Gemini Web's context clean.
+- **Sidecar-native execution:** Tasks dispatch straight into Antigravity sidebar chats via `agentapi` with pre-task git snapshots and incremental transcript watching.
+- **Security by default:** Loopback-only bind (`127.0.0.1`), 48-byte `BRIDGE_SECRET` with constant-time HMAC auth, origin/host validation, automatic secret redaction, and strict sensitive-path blocking.
+- **One-command Windows onboarding:** `setup.ps1` handles `.venv`, dependencies, config seeding, secret generation, and tunnel detection without ever overwriting your existing config.
+- **Zero-distraction notifications:** Optional soft chime + click-through corner pill alerts that automatically respect borderless fullscreen games.
+
+## Token Efficiency
+
+| Metric | Value | Why It Matters |
+| --- | --- | --- |
+| 4-tool `tools/list` schema | `<= 1,345 B` | Strips titles, `$schema`, and boilerplate while keeping `readOnlyHint`/`destructiveHint` |
+| Brief job status (`check`) | `< 520 B` | Compact summary, changed files, duration, and `STOP` signal |
+| Full job status (`detail="full"`) | `< 1,950 B` | Deduplicates `C:|V:|F:` footer lines into structured `verification` JSON |
+| Local `inspect` (`ws`/`ls`/`find`/`read`/`git`/`chats`) | `0` Antigravity tokens | Reads files, git state, and chat transcripts directly in Python |
+| Overall polling overhead | `~40x` lower | 45s long-poll + explicit `STOP` instructions replace naive polling loops |
+
+## Quick Start (60 seconds)
+
+### Prerequisites
+- Windows 10/11 with **Google Antigravity** desktop app installed
+- **Python 3.10+** on `PATH`
+- A tunnel CLI: `cloudflared` (free quick tunnels) or `ngrok` (static domain)
+
+### Install & Configure
+
+```powershell
+git clone https://github.com/darsh77952-design/agy-bridge.git
+cd agy-bridge
+.\setup.ps1 -Alias myproj -Path "C:\path\to\myproj"
+```
+
+`setup.ps1` is idempotent and will:
+1. Verify Python 3.10+, create `.venv`, and install `requirements.txt`.
+2. Copy `.env.example` → `.env`, `models.example.json` → `models.json`, and create `{}` `workspaces.json` (only if missing).
+3. Generate a 48-byte URL-safe `BRIDGE_SECRET` in `.env` (never printed).
+4. Detect `cloudflared` or `ngrok` (or print exact `winget install` commands).
+5. Optionally register a workspace sidecar via `add-workspace-sidecar.ps1`.
+
+### Activate & Connect
+1. Open **Antigravity → Automations** and toggle **`Gemini - myproj`** ON.
+2. Start the bridge interactively with `.\start-bridge.ps1` (or install hidden auto-start via `.\install-autostart.ps1`).
+3. Paste the copied connector URL into **Gemini Web → Custom MCP Connector**.
 
 ## Architecture
 
+```mermaid
+flowchart LR
+    G["Gemini Web<br/>(Custom MCP Connector)"] -->|HTTPS + X-Bridge-Key / ?key=| T["cloudflared / ngrok<br/>(--inspect=false)"]
+    T -->|127.0.0.1:8787/mcp| S["server.py<br/>(Streamable HTTP + Auth)"]
+    S -->|0-token local| I["inspect_ops.py / git_ops.py"]
+    S -->|queue/*.req.json| Q["Local Queue"]
+    Q --> W["worker.py<br/>(Antigravity Sidecar)"]
+    W -->|agentapi| A["Antigravity Sidebar Chat"]
+    A -->|transcript.jsonl| S
+    S -.->|win32 pill + chime| N["notify.py"]
 ```
-MCP Client (e.g. Gemini Web)
-   │  HTTPS (cloudflared or ngrok)
-   ▼
-127.0.0.1:8787/mcp  (server.py + BridgeAuthMiddleware)
-   ├── inspect()  ──► read-only local filesystem, git & Antigravity chat DB (0 tokens)
-   ├── run()      ──► queue/<sidecar>/*.req.json ──► Antigravity sidecar (worker.py)
-   ├── check()    ──► incremental transcript watcher + paginated git diffs
-   └── cancel()   ──► marks job cancelled in bridge
-```
-
-## Security Model
-
-- **Loopback-only bind:** `server.py` refuses any non-loopback bind address.
-- **Bearer/path secret auth:** Requires a 32+ character `BRIDGE_SECRET` (auto-generated into `.env`).
-- **Origin & Host validation:** Restricts origins (`https://gemini.google.com`, localhost, optional `ALLOWED_ORIGINS`) and hosts (`NGROK_DOMAIN`, `ALLOWED_HOSTS`, or `*.trycloudflare.com` when `ALLOW_TRYCLOUDFLARE=1`).
-- **Path & secret guards:** Blocks traversal, `.env*`, private keys, credentials, `.git/`, `jobs/`, and `queue/`. All outputs, diffs, logs, and notifications pass through `redact_secrets`.
-- **No external alert dependencies:** Game-safe chimes and corner pills use pure Python stdlib + Win32 `ctypes` + `winsound`.
 
 ## 4 MCP Tools
 
-Compact schemas keep `tools/list` at `1,345 B`:
+| Tool | Annotations | Description |
+| --- | --- | --- |
+| `inspect` | `readOnlyHint: true`, `destructiveHint: false` | Read-only local `ws`, `ls`, `find` (`dir::q`, `glob:*.ext`, or raw regex like `std::fs`), `read` (with line ranges or `batch`), `git`, and `chats` (supports negative `s` tail). |
+| `run` | `readOnlyHint: false`, `destructiveHint: false` | Dispatch a prompt to a workspace sidecar (`tier`: `low`/`med`/`high`/`xhigh` or `gemini-*`), wait up to 45s, and return compact status. |
+| `check` | `readOnlyHint: true`, `destructiveHint: false` | Check job `status` (`brief`/`full`), paginated `diff` (noise-stripped, sensitive files redacted), or `logs`. Long-polls up to 45s. |
+| `cancel` | `readOnlyHint: false`, `destructiveHint: true` | Request cancellation of a running job. |
 
-1. **`inspect(op, w="", p="", s=1, e=200, batch=None, detail="brief")`** *(read-only)*
-   Zero-token inspection: `ws`, `ls`, `find` (regex, `glob:`, or `dir::query`), `read` (single or `batch`), `git`, and `chats` (supports negative `s` tail such as `s=-10`).
-2. **`run(w, prompt, tier="", mode="accept-edits", sid="", ephem=None, wait=45, model="")`**
-   Dispatches a task to the workspace sidecar and waits up to 45s. Returns early with `"est"` if the task estimates `>= 2m`. `quick` defaults to `low` + `ephem=True` (auto-deletes on completion).
-3. **`check(jid, op="status", page=1, file="", wait=45, detail="brief")`** *(read-only)*
-   Polls task status (`<520 B` brief), paginated `--unified=1` git diffs, or transcript logs.
-4. **`cancel(jid)`** *(destructive)*
-   Marks a running task cancelled in the bridge.
+## Model Tiering & Auto-Pruning (`models.json`)
 
-## Model Tiering (`models.json`)
+Copy `models.example.json` to `models.json` to configure tiers and sidebar chat retention:
 
-Copy `models.example.json` to `models.json` to customize tiers:
+```json
+{
+  "default_tier": "high",
+  "quick_tier": "low",
+  "max_kept_chats": 1,
+  "tiers": {
+    "low": "gemini-helium-low",
+    "med": "gemini-helium-medium",
+    "high": "gemini-helium-high",
+    "xhigh": "gemini-helium-xhigh"
+  }
+}
+```
 
-| Tier | Default Model ID | Use Case |
-|------|------------------|----------|
-| `low` | `gemini-helium-low` | Default for `quick` (downloads, simple checks) |
-| `med` | `gemini-helium-medium` | Small targeted fixes (alias: `medium`) |
-| `high` | `gemini-helium-high` | Default for code workspaces |
-| `xhigh` | `gemini-helium-xhigh` | Complex multi-file tasks |
-
-`max_kept_chats` (`1` default) keeps the newest N non-ephemeral `[Gemini]` bridge chats per sidecar (`0` auto-deletes on completion; `< 0` disables pruning).
+- `worker.py` tracks bridge-created chats in `bridge_owned.json` and ephemeral chats in `ephemeral_owned.json`.
+- When `max_kept_chats >= 1`, older bridge-owned chats are pruned automatically while **sparing active jobs and never touching manual user chats**.
+- Changes to `models.json` hot-reload automatically by file mtime/size.
 
 ## Game-Safe Alerts (`notify.py`)
 
-Alerts fire only on final task completion or failure (no mid-task alerts) when a task ran in the background (`>= 45s` or `notify_on_done`). They automatically suppress themselves when a fullscreen or borderless-fullscreen game or presentation is active (`SHQueryUserNotificationState` + foreground window heuristic).
+Pure Win32 stdlib notifications with zero extra dependencies:
+- Plays a synthesized soft WAV chime (`BRIDGE_NOTIFY_VOLUME`, default `0.5`, clamped to `0.05–0.85`).
+- Displays a click-through, non-activating bottom-right corner pill.
+- Automatically detects borderless fullscreen games (excluding desktop apps/shells) and suppresses intrusive popups.
+- Optional webhook support via `BRIDGE_WEBHOOK_URL`.
 
-- **`BRIDGE_NOTIFY`**: `pill+chime` (default, `1` maps here), `pill`, `chime`, `toast` (legacy WinRT toast), or `off` / `0` (disabled).
-- **`BRIDGE_NOTIFY_VOLUME`**: Soft synthesized WAV chime volume (default `0.5`, clamped `0.05..0.85`).
-- **`BRIDGE_WEBHOOK_URL`**: Optional HTTP(S) webhook URL receiving `{title, body, kind, source}` JSON POSTs.
+## Security Model
 
-The floating corner pill uses `WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED` so it is click-through, never steals focus, and never pops an auto-hidden taskbar. It auto-skips when `Antigravity.exe` is already focused (while still playing the chime).
+- **Loopback-only server** (`127.0.0.1` / `localhost` / `::1`) — refuses non-loopback binds.
+- **Constant-time auth** via `X-Bridge-Key` header or `?key=` query parameter.
+- **Secret redaction** in logs, diffs, and tool outputs (`BRIDGE_SECRET`, `?key=`, CSRF tokens, `Bearer`, API key prefixes, private key blocks).
+- **Sensitive path blocking** for `.env`, `.env.*`, `.git`, `.ssh`, keys, certs, and `jobs/` / `queue/` — while allowing safe templates (`.env.example`, `.env.sample`, `.env.template`).
 
-## Windows Setup
-
-1. **Create virtual environment and install dependencies:**
-   ```powershell
-   python -m venv .venv
-   .\.venv\Scripts\pip install -r requirements.txt
-   ```
-2. **Copy config templates:**
-   ```powershell
-   Copy-Item .env.example .env
-   Copy-Item workspaces.example.json workspaces.json
-   Copy-Item models.example.json models.json
-   ```
-   Edit `workspaces.json` with your local project paths. Optionally set `AUTO_DISCOVER_ROOT=C:\Projects` in `.env` to auto-discover project subfolders.
-3. **Install a tunnel CLI:**
-   Install either `cloudflared` (default quick tunnel) or `ngrok` (if setting `NGROK_DOMAIN` in `.env`).
-4. **Register a workspace sidecar:**
-   ```powershell
-   .\add-workspace-sidecar.ps1 -Alias my-app -Path C:\Projects\my-app
-   ```
-   Then open **Antigravity → Automations** and toggle `Gemini - my-app` ON.
-5. **Install autostart watcher:**
-   ```powershell
-   .\install-autostart.ps1
-   ```
-   Starts and stops the bridge + tunnel automatically with `Antigravity.exe`.
+See [SECURITY.md](SECURITY.md) for details and responsible disclosure.
 
 ## Management Scripts
 
-- `.\status-bridge.ps1` — Check watcher, server, tunnel, jobs, metrics, and logs (no secrets printed).
-- `.\rotate-key.ps1` — Rotate `BRIDGE_SECRET`, restart `server.py`, and copy the new connector URL to clipboard.
-- `.\uninstall-autostart.ps1` — Remove the per-user logon watcher task.
+| Script | Purpose |
+| --- | --- |
+| `.\setup.ps1` | One-command onboarding (`.venv`, deps, config templates, secret, tunnel check, optional sidecar) |
+| `.\start-bridge.ps1` | Run server + tunnel interactively in the foreground (`-ShowKey` to print URL) |
+| `.\install-autostart.ps1` | Register hidden Task Scheduler watcher (`AgyBridgeWatcher`) that follows Antigravity desktop app |
+| `.\uninstall-autostart.ps1` | Stop watcher/server/tunnel cleanly and remove the scheduled task |
+| `.\status-bridge.ps1` | Show watcher status, active sidecar workers, port health, public 401 check, jobs, and logs |
+| `.\rotate-key.ps1` | Rotate `BRIDGE_SECRET`, restart `server.py`, verify old→401 / new→200, and copy new URL to clipboard |
+| `.\add-workspace-sidecar.ps1` | Add a dedicated workspace sidecar (`-Alias`, `-Path`) and register it in `workspaces.json` |
 
-## License
+All PowerShell scripts derive paths dynamically from `$BridgeDir` so the repo can be cloned into any directory name.
 
-MIT
+## Troubleshooting FAQ
+
+**Sidecar did not pick up task within 8s**
+Open **Antigravity → Automations** and ensure the `Gemini - <alias>` sidecar is toggled ON and shows a running worker in `.\status-bridge.ps1`.
+
+**Port 8787 already in use**
+Either the background `AgyBridgeWatcher` is already running (check `.\status-bridge.ps1`) or another process is bound to `BRIDGE_PORT`. Stop it or change `BRIDGE_PORT` in `.env`.
+
+**`tools/list` returns HTTP 401**
+Verify your connector URL includes the latest `?key=` value (or `X-Bridge-Key` header). After running `.\rotate-key.ps1`, re-paste the new URL from your clipboard into Gemini Web.
+
+**No tunnel binary found**
+Install either `winget install Cloudflare.cloudflared` or `winget install Ngrok.Ngrok`, then re-run `.\start-bridge.ps1`.
+
+## Contributing & License
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for dev setup and PR guidelines. Released under the [MIT License](LICENSE).

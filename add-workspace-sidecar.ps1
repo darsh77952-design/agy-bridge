@@ -1,5 +1,5 @@
 ﻿#Requires -Version 5.1
-# Creates a dedicated Option C sidecar + queue folder for a new workspace alias.
+# Creates a dedicated workspace sidecar + queue folder for a new workspace alias.
 # Leaves it disabled by default — toggle it ON in Antigravity Automations.
 param(
     [Parameter(Mandatory = $true)][ValidatePattern('^[a-z0-9][a-z0-9_-]{0,39}$')][string]$Alias,
@@ -31,7 +31,7 @@ $folderUri = "file:///${drive}%3A$rest"
 
 $cfg = [ordered]@{
     display_name      = "Gemini - $Alias"
-    description       = "Option C dedicated sidecar for $FullPath. Dispatches queued Gemini tasks into sidebar chats via agentapi."
+    description       = "Dedicated workspace sidecar for $FullPath. Dispatches queued Gemini tasks into sidebar chats via agentapi."
     command           = $PythonExe
     args              = @("worker.py")
     restart_policy    = "always"
@@ -53,7 +53,11 @@ $workerCode = "import sys`nsys.path.insert(0, r`"$BridgeDir`")`nfrom worker impo
 
 # Add explicit alias to workspaces.json
 $wsPath = Join-Path $BridgeDir "workspaces.json"
-$ws = Get-Content $wsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+if (Test-Path $wsPath) {
+    $ws = Get-Content $wsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+} else {
+    $ws = [pscustomobject]@{}
+}
 $ws | Add-Member -NotePropertyName $Alias -NotePropertyValue $FullPath -Force
 [System.IO.File]::WriteAllText($wsPath, ($ws | ConvertTo-Json -Depth 3) + "`n", $utf8NoBom)
 
