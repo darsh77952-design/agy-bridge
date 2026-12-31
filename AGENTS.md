@@ -28,3 +28,4 @@ Get-ChildItem -Filter *.ps1 | ForEach-Object {
   if ($e.Count) { throw "$($_.Name): $($e[0].Message)" }
 }
 ```
+Live docs lookup (no MCP): `ctx7 library <pkg>` then `ctx7 docs <id> "<query>"`
