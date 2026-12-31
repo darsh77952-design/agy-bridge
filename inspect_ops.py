@@ -28,7 +28,7 @@ WORKSPACES_PATH = BASE_DIR / "workspaces.json"
 BRAIN_DIR = Path.home() / ".gemini" / "antigravity" / "brain"
 CHATS_DB_PATH = Path.home() / ".gemini" / "antigravity" / "conversation_summaries.db"
 AUTO_DISCOVER_DEFAULT: Path | None = None
-AUTO_DISCOVER_SKIP = frozenset({"agy-bridge", "node_modules", "__pycache__", "dist", "build", "out"})
+AUTO_DISCOVER_SKIP = frozenset({"agy-bridge", "_archive", "node_modules", "__pycache__", "dist", "build", "out"})
 
 ALIAS_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)

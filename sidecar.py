@@ -244,11 +244,23 @@ def resolve_model_and_tier(
         raise ValueError(f"Invalid tier {tier!r}. Allowed: low, med, high, xhigh, or gemini-* model ID.")
 
     if not raw_tier:
-        raw_tier = (
-            str(cfg.get("quick_tier") or "low")
-            if workspace_alias == "quick"
-            else str(cfg.get("default_tier") or "high")
-        )
+        if workspace_alias == "quick":
+            raw_tier = str(cfg.get("quick_tier") or "low")
+        else:
+            raw_tier = str(cfg.get("default_tier") or "high")
+            override_tier = str(cfg.get("override_tier") or "").strip().lower()
+            override_until = str(cfg.get("override_until") or "").strip()
+            if override_tier == "medium":
+                override_tier = "med"
+            if override_tier in ALLOWED_TIERS and override_until:
+                try:
+                    until_dt = datetime.fromisoformat(override_until)
+                    if until_dt.tzinfo is None:
+                        until_dt = until_dt.replace(tzinfo=timezone.utc)
+                    if datetime.now(timezone.utc) < until_dt.astimezone(timezone.utc):
+                        raw_tier = override_tier
+                except (ValueError, TypeError):
+                    pass
         if raw_tier == "medium":
             raw_tier = "med"
 

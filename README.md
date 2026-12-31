@@ -98,6 +98,7 @@ Copy `models.example.json` to `models.json` to configure tiers and sidebar chat 
 
 - `worker.py` tracks bridge-created chats in `bridge_owned.json` and ephemeral chats in `ephemeral_owned.json`.
 - When `max_kept_chats >= 1`, older bridge-owned chats are pruned automatically while **sparing active jobs and never touching manual user chats**.
+- Optional `override_tier` and `override_until` (ISO-8601 with timezone) temporarily override `default_tier` for non-`quick` workspaces, falling back cleanly to `default_tier` once expired or invalid.
 - Changes to `models.json` hot-reload automatically by file mtime/size.
 
 ## Game-Safe Alerts (`notify.py`)

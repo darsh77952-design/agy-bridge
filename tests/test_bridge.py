@@ -134,6 +134,25 @@ class TestInspectOps(unittest.TestCase):
                 self.assertEqual(len(res["turns"]), 2)
                 self.assertIn("turn 5", res["turns"][-1]["t"])
 
+    def test_auto_discover_skips_archive(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ws_file = root / "workspaces.json"
+            ws_file.write_text("{}", encoding="utf-8")
+            (root / "_archive").mkdir()
+            (root / "real-project").mkdir()
+
+            with (
+                mock.patch.object(inspect_ops, "WORKSPACES_PATH", ws_file),
+                mock.patch.object(inspect_ops, "_auto_discover_root", root),
+                mock.patch.object(inspect_ops, "_ws_sig", None),
+                mock.patch.object(inspect_ops, "_ws_val", None),
+            ):
+                ws = inspect_ops.load_workspaces()
+                self.assertNotIn("_archive", ws)
+                self.assertNotIn("archive", ws)
+                self.assertIn("real-project", ws)
+
 
 class TestGitOps(unittest.TestCase):
     def test_strip_diff_noise_removes_index_and_redundant_header(self) -> None:
@@ -241,6 +260,64 @@ class TestSidecar(unittest.TestCase):
                 self.assertEqual(sidecar.resolve_model_and_tier("quick"), ("low", "gemini-helium-low"))
                 self.assertEqual(sidecar.resolve_model_and_tier("proj", tier="medium"), ("med", "gemini-helium-medium"))
                 self.assertEqual(sidecar.resolve_model_and_tier("proj", tier="gemini-custom-1"), ("gemini-custom-1", "gemini-custom-1"))
+
+    def test_resolve_model_override_until(self) -> None:
+        base_tiers = {
+            "low": "gemini-helium-low",
+            "med": "gemini-helium-medium",
+            "high": "gemini-helium-high",
+            "xhigh": "gemini-helium-xhigh",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "models.json"
+            # Active future override (maps "medium" -> "med")
+            cfg.write_text(
+                json.dumps(
+                    {
+                        "default_tier": "high",
+                        "override_tier": "medium",
+                        "override_until": "2099-01-01T00:00:00+00:00",
+                        "quick_tier": "low",
+                        "tiers": base_tiers,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with mock.patch.object(sidecar, "MODELS_PATH", cfg), mock.patch.object(sidecar, "_models_sig", None):
+                self.assertEqual(sidecar.resolve_model_and_tier("proj"), ("med", "gemini-helium-medium"))
+                self.assertEqual(sidecar.resolve_model_and_tier("quick"), ("low", "gemini-helium-low"))
+
+            # Expired past override -> falls back to default_tier
+            cfg.write_text(
+                json.dumps(
+                    {
+                        "default_tier": "high",
+                        "override_tier": "med",
+                        "override_until": "2020-01-01T00:00:00+00:00",
+                        "quick_tier": "low",
+                        "tiers": base_tiers,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with mock.patch.object(sidecar, "MODELS_PATH", cfg), mock.patch.object(sidecar, "_models_sig", None):
+                self.assertEqual(sidecar.resolve_model_and_tier("proj"), ("high", "gemini-helium-high"))
+
+            # Invalid timestamp -> safe fallback to default_tier
+            cfg.write_text(
+                json.dumps(
+                    {
+                        "default_tier": "high",
+                        "override_tier": "med",
+                        "override_until": "not-a-timestamp",
+                        "quick_tier": "low",
+                        "tiers": base_tiers,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with mock.patch.object(sidecar, "MODELS_PATH", cfg), mock.patch.object(sidecar, "_models_sig", None):
+                self.assertEqual(sidecar.resolve_model_and_tier("proj"), ("high", "gemini-helium-high"))
 
 
 class TestWorker(unittest.TestCase):
