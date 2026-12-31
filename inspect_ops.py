@@ -131,7 +131,7 @@ def load_workspaces() -> dict[str, Path]:
                 for entry in it:
                     if not entry.is_dir():
                         continue
-                    if entry.name.startswith(".") or entry.name.lower() in AUTO_DISCOVER_SKIP:
+                    if entry.name.startswith((".", "_")) or entry.name.lower() in AUTO_DISCOVER_SKIP:
                         continue
                     resolved = Path(entry.path).resolve(strict=False)
                     if resolved in known_resolved:

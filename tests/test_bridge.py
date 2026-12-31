@@ -140,6 +140,8 @@ class TestInspectOps(unittest.TestCase):
             ws_file = root / "workspaces.json"
             ws_file.write_text("{}", encoding="utf-8")
             (root / "_archive").mkdir()
+            (root / "_backup").mkdir()
+            (root / "_scratch").mkdir()
             (root / "real-project").mkdir()
 
             with (
@@ -151,6 +153,10 @@ class TestInspectOps(unittest.TestCase):
                 ws = inspect_ops.load_workspaces()
                 self.assertNotIn("_archive", ws)
                 self.assertNotIn("archive", ws)
+                self.assertNotIn("_backup", ws)
+                self.assertNotIn("backup", ws)
+                self.assertNotIn("_scratch", ws)
+                self.assertNotIn("scratch", ws)
                 self.assertIn("real-project", ws)
 
 
@@ -318,6 +324,108 @@ class TestSidecar(unittest.TestCase):
             )
             with mock.patch.object(sidecar, "MODELS_PATH", cfg), mock.patch.object(sidecar, "_models_sig", None):
                 self.assertEqual(sidecar.resolve_model_and_tier("proj"), ("high", "gemini-helium-high"))
+
+    def test_is_interim_narration(self) -> None:
+        self.assertTrue(sidecar._is_interim_narration("Waiting for cargo clippy and cargo test to finish."))
+        self.assertTrue(sidecar._is_interim_narration("Restarting AgyBridgeWatcher..."))
+        self.assertTrue(sidecar._is_interim_narration("Building release bundle…"))
+        self.assertFalse(sidecar._is_interim_narration(""))
+        self.assertFalse(
+            sidecar._is_interim_narration(
+                "Updated config cleanly.\nC:app.py|V:unittest ok|F:none"
+            )
+        )
+        self.assertFalse(
+            sidecar._is_interim_narration("Waiting for nothing. Done.\nC:none|V:ok|F:none")
+        )
+        self.assertFalse(
+            sidecar._is_interim_narration(
+                "Finished refactoring the watcher debounce logic and verified all tests pass."
+            )
+        )
+        self.assertFalse(sidecar._is_interim_narration("a\nb\nc"))
+
+    def test_extract_verification_summary_strips_md_links(self) -> None:
+        summary = (
+            "Updated config.\n"
+            "C:[config.ts](file:///c:/AI/studio-portfolio/src/config.ts)|V:npm test ok|F:none"
+        )
+        ver = sidecar._extract_verification_summary(summary)
+        self.assertEqual(
+            ver,
+            {"changed": "config.ts", "verified": "npm test ok", "failed": "none"},
+        )
+
+    def test_watch_sidecar_job_interim_idle_debounce(self) -> None:
+        import time as _time
+
+        with tempfile.TemporaryDirectory() as tmp:
+            brain = Path(tmp) / "brain"
+            jobs_dir = Path(tmp) / "jobs"
+            cid = "test-debounce-cid"
+            tr_dir = brain / cid / ".system_generated" / "logs"
+            tr_dir.mkdir(parents=True)
+            tr = tr_dir / "transcript.jsonl"
+            tr.write_text(
+                json.dumps(
+                    {
+                        "type": "PLANNER_RESPONSE",
+                        "status": "DONE",
+                        "content": "Waiting for cargo clippy and cargo test to finish.",
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            mgr = sidecar.JobManager(jobs_dir=jobs_dir, timeout_seconds=30)
+            jid = "123456abcdef"
+            mgr._jobs[jid] = {
+                "job_id": jid,
+                "status": "running",
+                "workspace": "demo",
+                "sidecar": "demo",
+                "session_id": cid,
+                "started_epoch": _time.time(),
+            }
+
+            state = {"calls": 0}
+
+            def fake_db_state(_cid: str) -> tuple[str, int]:
+                state["calls"] += 1
+                if state["calls"] == 1:
+                    # Brief IDLE blip during interim narration.
+                    return ("IDLE", 1)
+                if state["calls"] == 2:
+                    # Subsequent final turn arrives while DB goes back to RUNNING/IDLE.
+                    with tr.open("a", encoding="utf-8") as fh:
+                        fh.write(
+                            json.dumps(
+                                {
+                                    "type": "PLANNER_RESPONSE",
+                                    "status": "DONE",
+                                    "content": "All checks passed.\nC:main.rs|V:cargo test ok|F:none",
+                                }
+                            )
+                            + "\n"
+                        )
+                    return ("RUNNING", 2)
+                return ("IDLE", 3)
+
+            with (
+                mock.patch.object(sidecar, "BRAIN_DIR", brain),
+                mock.patch.object(sidecar, "_query_db_chat_state", side_effect=fake_db_state),
+                mock.patch.object(sidecar, "IDLE_DEBOUNCE_SECONDS", 0.2),
+                mock.patch.object(sidecar, "INTERIM_IDLE_DEBOUNCE_SECONDS", 2.0),
+                mock.patch.object(sidecar, "notify_event") as mock_notify,
+            ):
+                mgr._watch_sidecar_job(jid, cid, baseline_steps=0, baseline_db_steps=0, baseline_offset=0)
+                mock_notify.assert_not_called()
+
+            job = mgr._jobs[jid]
+            self.assertEqual(job["status"], "completed")
+            self.assertIn("All checks passed.", job["summary_override"])
+            self.assertNotIn("Waiting for cargo clippy", job["summary_override"])
 
 
 class TestWorker(unittest.TestCase):

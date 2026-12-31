@@ -45,6 +45,25 @@ DEFAULT_WAIT_SECONDS = 45
 DEFAULT_MAX_WAIT_SECONDS = 55
 DEFAULT_TASK_TIMEOUT_SECONDS = 20 * 60
 DEFAULT_MAX_CONCURRENT_TASKS = 3
+IDLE_DEBOUNCE_SECONDS = 2.5
+INTERIM_IDLE_DEBOUNCE_SECONDS = 15.0
+EPHEMERAL_CLEANUP_DELAY_SECONDS = 8.0
+INTERIM_NARRATION_PREFIXES = (
+    "waiting for ",
+    "restarting ",
+    "running ",
+    "checking ",
+    "pushing ",
+    "building ",
+    "deploying ",
+    "verifying ",
+    "compiling ",
+    "installing ",
+    "starting ",
+    "applying ",
+    "monitoring ",
+    "polling ",
+)
 
 OUTPUT_FOOTER_INSTRUCTION = "\n[<=3 lines. End: C:<files|none>|V:<check|none>|F:<err|none>]"
 EPHEMERAL_FOOTER_INSTRUCTION = "\n[<=2 lines]"
@@ -155,11 +174,28 @@ def _compact_summary_text(text: str) -> str:
     return "\n".join(lines)
 
 
+def _is_interim_narration(text: str) -> bool:
+    """Return True for short in-progress narration lines that often precede a brief IDLE pause."""
+    cleaned = MD_LINK_RE.sub(r"\1", text or "").strip()
+    if not cleaned or len(cleaned) > 260:
+        return False
+    non_empty_lines = [ln for ln in cleaned.splitlines() if ln.strip()]
+    if len(non_empty_lines) > 2:
+        return False
+    if "|" in cleaned and re.search(r"\b[CVF]\s*:", cleaned, re.IGNORECASE):
+        return False
+    if cleaned.endswith("...") or cleaned.endswith("…"):
+        return True
+    low = cleaned.lower()
+    return low.startswith(INTERIM_NARRATION_PREFIXES)
+
+
 def _extract_verification_summary(summary: str) -> dict[str, str]:
     """Parse `C:...|V:...|F:...` first, falling back to `Changed:/Verified:/Failed:` for missing keys."""
     out: dict[str, str] = {}
     if not summary:
         return out
+    summary = MD_LINK_RE.sub(r"\1", summary)
     short_map = {"c": "changed", "v": "verified", "f": "failed"}
     cleaned_lines = [
         raw_line.strip().lstrip("-*• ").replace("**", "")
@@ -660,7 +696,11 @@ class JobManager:
             _atomic_write_text(
                 cdir / f"{job_id}.cleanup.json",
                 json_compact(
-                    {"job_id": job_id, "conversation_id": conversation_id, "delay_s": 3.0}
+                    {
+                        "job_id": job_id,
+                        "conversation_id": conversation_id,
+                        "delay_s": EPHEMERAL_CLEANUP_DELAY_SECONDS,
+                    }
                 ),
             )
 
@@ -681,6 +721,7 @@ class JobManager:
         )
         last_activity_mono = start_mono
         last_db_check_mono = 0.0
+        idle_since_mono: float | None = None
         est_recorded = False
 
         while time.monotonic() < deadline:
@@ -692,6 +733,9 @@ class JobManager:
 
             if reader.poll():
                 last_activity_mono = time.monotonic()
+                idle_since_mono = None
+            if reader.pending_tool:
+                idle_since_mono = None
 
             if reader.est_str is not None and not est_recorded:
                 est_recorded = True
@@ -710,7 +754,12 @@ class JobManager:
             confirmed_done = False
             db_idle_done = False
             if reader.candidate_done and not reader.done:
-                if (now - last_db_check_mono) >= 0.4:
+                required_idle = (
+                    INTERIM_IDLE_DEBOUNCE_SECONDS
+                    if _is_interim_narration(reader.final_summary)
+                    else IDLE_DEBOUNCE_SECONDS
+                )
+                if (now - last_db_check_mono) >= 0.5:
                     last_db_check_mono = now
                     db_state = _query_db_chat_state(conversation_id)
                     if db_state is not None:
@@ -720,8 +769,16 @@ class JobManager:
                             and db_steps > baseline_db_steps
                             and not reader.pending_tool
                         ):
-                            confirmed_done = True
-                    elif (now - last_activity_mono) >= 4.0:
+                            if idle_since_mono is None:
+                                idle_since_mono = now
+                            if (
+                                (now - idle_since_mono) >= required_idle
+                                and (now - last_activity_mono) >= required_idle
+                            ):
+                                confirmed_done = True
+                        else:
+                            idle_since_mono = None
+                    elif (now - last_activity_mono) >= max(4.0, required_idle):
                         confirmed_done = True
             elif (
                 not reader.done
@@ -735,11 +792,19 @@ class JobManager:
                 if db_state is not None:
                     db_status, db_steps = db_state
                     if "IDLE" in db_status.upper() and db_steps > baseline_db_steps:
-                        db_idle_done = True
+                        if idle_since_mono is None:
+                            idle_since_mono = now
+                        if (now - idle_since_mono) >= IDLE_DEBOUNCE_SECONDS:
+                            db_idle_done = True
+                    else:
+                        idle_since_mono = None
+                else:
+                    idle_since_mono = None
 
             if reader.done or confirmed_done or db_idle_done:
                 if reader.poll():
                     last_activity_mono = time.monotonic()
+                    idle_since_mono = None
                 if not reader.done and (
                     (confirmed_done and not reader.candidate_done)
                     or (db_idle_done and reader.pending_tool)
