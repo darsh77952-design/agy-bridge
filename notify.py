@@ -22,7 +22,7 @@ from security import redact_secrets
 logger = logging.getLogger("agy-bridge.notify")
 
 SAMPLE_RATE = 44_100
-DEFAULT_VOLUME = 0.25
+DEFAULT_VOLUME = 0.5
 MIN_VOLUME = 0.05
 MAX_VOLUME = 0.85
 
@@ -61,6 +61,8 @@ WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_TOPMOST = 0x00000008
 WS_EX_NOACTIVATE = 0x08000000
 SW_SHOWNOACTIVATE = 4
+SWP_NOACTIVATE = 0x0010
+SWP_SHOWWINDOW = 0x0040
 LWA_ALPHA = 0x00000002
 MONITOR_DEFAULTTONEAREST = 2
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
@@ -253,6 +255,8 @@ def play_soft_chime(kind: str = "done", volume: float | None = None) -> bool:
 if os.name == "nt":
     from ctypes import wintypes
 
+    HWND_TOPMOST = wintypes.HWND(-1)
+
     class _RECT(ctypes.Structure):
         _fields_ = [
             ("left", wintypes.LONG),
@@ -371,6 +375,16 @@ if os.name == "nt":
     _user32.DestroyWindow.restype = wintypes.BOOL
     _user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
     _user32.ShowWindow.restype = wintypes.BOOL
+    _user32.SetWindowPos.argtypes = [
+        wintypes.HWND,
+        wintypes.HWND,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        wintypes.UINT,
+    ]
+    _user32.SetWindowPos.restype = wintypes.BOOL
     _user32.UpdateWindow.argtypes = [wintypes.HWND]
     _user32.UpdateWindow.restype = wintypes.BOOL
     _user32.SetLayeredWindowAttributes.argtypes = [
@@ -460,6 +474,39 @@ def is_borderless_fullscreen_game(
     return base not in DESKTOP_APP_EXES
 
 
+def _get_foreground_exe_name() -> str:
+    """Return the lowercase executable basename of the current foreground window, or ''."""
+    if os.name != "nt":
+        return ""
+    try:
+        hwnd = _user32.GetForegroundWindow()
+        if not hwnd:
+            return ""
+        pid = wintypes.DWORD(0)
+        _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        if not pid.value:
+            return ""
+        hproc = _kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+        if not hproc:
+            return ""
+        try:
+            exe_buf = ctypes.create_unicode_buffer(1024)
+            exe_len = wintypes.DWORD(1024)
+            if not _kernel32.QueryFullProcessImageNameW(hproc, 0, exe_buf, ctypes.byref(exe_len)):
+                return ""
+            return Path(exe_buf.value or "").name.strip().lower()
+        finally:
+            _kernel32.CloseHandle(hproc)
+    except Exception as exc:
+        logger.debug("Foreground exe lookup failed: %s", exc)
+        return ""
+
+
+def is_antigravity_focused() -> bool:
+    """Return True if Antigravity.exe currently holds foreground focus."""
+    return _get_foreground_exe_name() == "antigravity.exe"
+
+
 def is_fullscreen_game_active() -> bool:
     """Return True if a fullscreen or borderless-fullscreen game/presentation is active."""
     if os.name != "nt":
@@ -506,29 +553,16 @@ def is_fullscreen_game_active() -> bool:
         ):
             return False
 
-        pid = wintypes.DWORD(0)
-        _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        if not pid.value:
+        exe_name = _get_foreground_exe_name()
+        if not exe_name:
             return False
-
-        hproc = _kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
-        if not hproc:
-            return False
-        try:
-            exe_buf = ctypes.create_unicode_buffer(1024)
-            exe_len = wintypes.DWORD(1024)
-            if not _kernel32.QueryFullProcessImageNameW(hproc, 0, exe_buf, ctypes.byref(exe_len)):
-                return False
-            exe_path = exe_buf.value
-        finally:
-            _kernel32.CloseHandle(hproc)
 
         return is_borderless_fullscreen_game(
             class_name=cls_name,
             style=style,
             win_rect=(w_rect.left, w_rect.top, w_rect.right, w_rect.bottom),
             mon_rect=(mr.left, mr.top, mr.right, mr.bottom),
-            exe_name=exe_path,
+            exe_name=exe_name,
         )
     except Exception as exc:
         logger.debug("Fullscreen game detection failed: %s", exc)
@@ -726,7 +760,17 @@ def show_corner_pill(
             _paint_state[hwnd] = (safe_title, safe_body, norm_kind)
 
         _user32.SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA)
+        _user32.SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            x,
+            y,
+            PILL_WIDTH,
+            PILL_HEIGHT,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        )
         _user32.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
+        _user32.InvalidateRect(hwnd, None, True)
         _user32.UpdateWindow(hwnd)
         _pump_messages(hwnd)
 
@@ -863,7 +907,7 @@ def _dispatch_notify(title: str, body: str, kind: str, mode: str) -> None:
 
     if mode in ("chime", "pill+chime"):
         play_soft_chime(kind=norm_kind)
-    if mode in ("pill", "pill+chime"):
+    if mode in ("pill", "pill+chime") and not is_antigravity_focused():
         show_corner_pill(safe_title, safe_body, kind=norm_kind)
 
 

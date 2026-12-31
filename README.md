@@ -54,10 +54,10 @@ Copy `models.example.json` to `models.json` to customize tiers:
 Alerts fire when a task enters `waiting_for_approval` or finishes after running in the background (`>= 45s`). They automatically suppress themselves when a fullscreen or borderless-fullscreen game or presentation is active (`SHQueryUserNotificationState` + foreground window heuristic).
 
 - **`BRIDGE_NOTIFY`**: `pill+chime` (default, `1` maps here), `pill`, `chime`, `toast` (legacy WinRT toast), or `off` / `0` (disabled).
-- **`BRIDGE_NOTIFY_VOLUME`**: Soft synthesized WAV chime volume (default `0.25`, clamped `0.05..0.85`).
+- **`BRIDGE_NOTIFY_VOLUME`**: Soft synthesized WAV chime volume (default `0.5`, clamped `0.05..0.85`).
 - **`BRIDGE_WEBHOOK_URL`**: Optional HTTP(S) webhook URL receiving `{title, body, kind, source}` JSON POSTs.
 
-The floating corner pill uses `WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED` so it is click-through, never steals focus, and never pops an auto-hidden taskbar.
+The floating corner pill uses `WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED` so it is click-through, never steals focus, and never pops an auto-hidden taskbar. It auto-skips when `Antigravity.exe` is already focused (while still playing the chime).
 
 ## Windows Setup
 
