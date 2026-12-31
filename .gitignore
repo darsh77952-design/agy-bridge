@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+.venv/
+jobs/
+queue/
+logs/
+quick-scratch/
+workspaces.json
+models.json
+v5_report.md
+__pycache__/
+*.pyc
+*.pyo
+*.log
+*.tmp

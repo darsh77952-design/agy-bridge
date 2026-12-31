@@ -1,0 +1,11 @@
+{
+  "default_tier": "high",
+  "quick_tier": "low",
+  "max_kept_chats": 1,
+  "tiers": {
+    "low": "gemini-helium-low",
+    "med": "gemini-helium-medium",
+    "high": "gemini-helium-high",
+    "xhigh": "gemini-helium-xhigh"
+  }
+}
