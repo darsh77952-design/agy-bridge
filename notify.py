@@ -688,7 +688,7 @@ def show_corner_pill(
     title: str,
     body: str,
     kind: str = "done",
-    duration_s: float = 4.0,
+    duration_s: float = 3.5,
 ) -> bool:
     """Show a dark click-through floating corner pill without stealing focus."""
     if os.name != "nt":

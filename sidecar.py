@@ -320,6 +320,7 @@ class IncrementalTranscriptReader:
         self.offset = self.baseline_offset
         self.line_count = self.baseline_steps if self.baseline_offset > 0 else 0
         self.done = False
+        self.candidate_done = False
         self.failed_error: str | None = None
         self.final_summary = ""
         self.last_planner_text = ""
@@ -346,6 +347,7 @@ class IncrementalTranscriptReader:
             self.line_count = 0
             self.pending_tool_count = 0
             self.pending_tool = False
+            self.candidate_done = False
         if file_size == self.offset:
             return False
 
@@ -392,11 +394,13 @@ class IncrementalTranscriptReader:
                     self.est_str, self.est_min_s = parsed_est
 
             if typ == "PLANNER_RESPONSE" and tcs:
+                self.candidate_done = False
                 tc_count = len(tcs) if isinstance(tcs, list) else 1
                 self.pending_tool_count += tc_count
                 if content:
                     self.last_planner_text = _strip_ansi(str(content)).strip()
             elif typ == "GENERIC":
+                self.candidate_done = False
                 if self.pending_tool_count > 0:
                     self.pending_tool_count -= 1
                 if status in ("ERROR", "FAILED") and err:
@@ -409,9 +413,10 @@ class IncrementalTranscriptReader:
                 elif status == "DONE":
                     if err:
                         self.failed_error = _strip_ansi(str(err))[:400]
+                        self.done = True
                     else:
                         self.final_summary = _strip_ansi(str(content or "")).strip()
-                    self.done = True
+                        self.candidate_done = True
                 elif content:
                     self.last_planner_text = _strip_ansi(str(content)).strip()
 
@@ -666,7 +671,6 @@ class JobManager:
         last_activity_mono = start_mono
         last_db_check_mono = 0.0
         est_recorded = False
-        approval_notified = False
 
         while time.monotonic() < deadline:
             with self._lock:
@@ -692,8 +696,23 @@ class JobManager:
                                 sev.set()
 
             now = time.monotonic()
+            confirmed_done = False
             db_idle_done = False
-            if (
+            if reader.candidate_done and not reader.done:
+                if (now - last_db_check_mono) >= 0.4:
+                    last_db_check_mono = now
+                    db_state = _query_db_chat_state(conversation_id)
+                    if db_state is not None:
+                        db_status, db_steps = db_state
+                        if (
+                            "IDLE" in db_status.upper()
+                            and db_steps > baseline_db_steps
+                            and not reader.pending_tool
+                        ):
+                            confirmed_done = True
+                    elif (now - last_activity_mono) >= 4.0:
+                        confirmed_done = True
+            elif (
                 not reader.done
                 and not reader.pending_tool
                 and (reader.saw_activity or (now - start_mono) >= 15.0)
@@ -707,13 +726,25 @@ class JobManager:
                     if "IDLE" in db_status.upper() and db_steps > baseline_db_steps:
                         db_idle_done = True
 
-            if reader.done or db_idle_done:
+            if reader.done or confirmed_done or db_idle_done:
+                if reader.poll():
+                    last_activity_mono = time.monotonic()
+                if not reader.done and (
+                    (confirmed_done and not reader.candidate_done)
+                    or (db_idle_done and reader.pending_tool)
+                ):
+                    confirmed_done = False
+                    db_idle_done = False
+                    continue
+
                 should_cleanup = False
                 cleanup_sidecar = ""
                 notify_payload: tuple[str, str, str] | None = None
                 auto_delete_non_ephem = int(load_models_config().get("max_kept_chats", 1)) == 0
                 failed_err = reader.failed_error or (
-                    reader.last_step_error if db_idle_done and not (reader.final_summary or reader.last_planner_text) else None
+                    reader.last_step_error
+                    if (confirmed_done or db_idle_done) and not (reader.final_summary or reader.last_planner_text)
+                    else None
                 )
                 summary_text = redact_secrets(reader.final_summary or reader.last_planner_text)
 
@@ -766,23 +797,13 @@ class JobManager:
                     notify_event(notify_payload[0], notify_payload[1], kind=notify_payload[2])
                 return
 
-            if reader.pending_tool and reader.last_mtime and (time.time() - reader.last_mtime) >= 12.0:
-                approval_toast: tuple[str, str] | None = None
+            if reader.pending_tool and reader.last_mtime and (time.time() - reader.last_mtime) >= 30.0:
                 with self._lock:
                     job = self._jobs.get(job_id)
                     if job is not None and job.get("status") == "running":
                         job["status"] = "waiting_for_approval"
                         self._save_job(job)
                         self._set_job_events(job_id, pop_start=False)
-                        if not approval_notified:
-                            approval_notified = True
-                            ws = str(job.get("workspace") or "ws")
-                            approval_toast = (
-                                f"[agy:{ws}] Approval needed",
-                                f"Check Antigravity to approve (jid {job_id})",
-                            )
-                if approval_toast is not None:
-                    notify_event(approval_toast[0], approval_toast[1], kind="approval")
             elif not reader.pending_tool:
                 with self._lock:
                     job = self._jobs.get(job_id)
@@ -790,7 +811,6 @@ class JobManager:
                         job["status"] = "running"
                         self._save_job(job)
                         self._get_or_create_event(job_id).clear()
-                        approval_notified = False
 
             time.sleep(0.2)
 

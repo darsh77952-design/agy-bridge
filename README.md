@@ -51,7 +51,7 @@ Copy `models.example.json` to `models.json` to customize tiers:
 
 ## Game-Safe Alerts (`notify.py`)
 
-Alerts fire when a task enters `waiting_for_approval` or finishes after running in the background (`>= 45s`). They automatically suppress themselves when a fullscreen or borderless-fullscreen game or presentation is active (`SHQueryUserNotificationState` + foreground window heuristic).
+Alerts fire only on final task completion or failure (no mid-task alerts) when a task ran in the background (`>= 45s` or `notify_on_done`). They automatically suppress themselves when a fullscreen or borderless-fullscreen game or presentation is active (`SHQueryUserNotificationState` + foreground window heuristic).
 
 - **`BRIDGE_NOTIFY`**: `pill+chime` (default, `1` maps here), `pill`, `chime`, `toast` (legacy WinRT toast), or `off` / `0` (disabled).
 - **`BRIDGE_NOTIFY_VOLUME`**: Soft synthesized WAV chime volume (default `0.5`, clamped `0.05..0.85`).
